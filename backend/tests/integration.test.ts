@@ -148,4 +148,78 @@ describe('End-to-end API -> Temporal Workflow -> HTTP Supplier integration', () 
     const description = await handle.describe();
     expect(description.status.name).toBe('CANCELLED');
   });
+
+  it('completes normally when a supplier has a 1.5s delay within the 5s deadline', async () => {
+    const response = await fetch(`${baseUrl}/api/search-hotels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        city: 'Delhi',
+        checkIn: '2027-01-10',
+        checkOut: '2027-01-12',
+        scenarioA: 'delay',
+        scenarioB: 'expensive',
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { supplier: string; price: number };
+    expect(body.supplier).toBe('Supplier A');
+    expect(body.price).toBe(3200);
+  });
+
+  it('propagates cancellation if client disconnects before workflow handle is initialized', async () => {
+    const delayedApp = createApp({
+      getClient: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return testEnv.client;
+      },
+      taskQueue: TASK_QUEUE,
+    });
+
+    const delayedServer = delayedApp.listen(0);
+    await new Promise<void>((resolve) => {
+      delayedServer.once('listening', () => resolve());
+    });
+
+    try {
+      const delayedAddress = delayedServer.address() as AddressInfo;
+      const delayedBaseUrl = `http://127.0.0.1:${delayedAddress.port}`;
+      const controller = new AbortController();
+      const searchId = 'race-cancel-test';
+
+      const requestPromise = fetch(`${delayedBaseUrl}/api/search-hotels`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          city: 'Delhi',
+          checkIn: '2027-01-10',
+          checkOut: '2027-01-12',
+          searchId,
+          scenarioA: 'timeout',
+          scenarioB: 'timeout',
+        }),
+        signal: controller.signal,
+      });
+
+      // Abort before the 250ms getClient delay resolves and handle is created
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      controller.abort();
+
+      await expect(requestPromise).rejects.toThrow();
+
+      // Wait for delayed workflow start + propagated cancellation
+      await new Promise((resolve) => setTimeout(resolve, 400));
+
+      const handle = testEnv.client.workflow.getHandle(`hotel-search-${searchId}`);
+      await expect(handle.result()).rejects.toThrow(WorkflowFailedError);
+
+      const description = await handle.describe();
+      expect(description.status.name).toBe('CANCELLED');
+    } finally {
+      await new Promise<void>((resolve) => {
+        delayedServer.close(() => resolve());
+      });
+    }
+  });
 });

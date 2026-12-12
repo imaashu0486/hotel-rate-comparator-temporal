@@ -39,6 +39,8 @@ export function createSearchRouter(options: SearchRouterOptions = {}): Router {
   const resolveClient = options.getClient ?? getTemporalClient;
   const taskQueue = options.taskQueue ?? process.env.TEMPORAL_TASK_QUEUE ?? 'hotel-rate-comparison';
   const activeHandles = new Map<string, WorkflowHandle<typeof compareHotelRatesWorkflow>>();
+  const inFlightSearches = new Set<string>();
+  const pendingCancellations = new Set<string>();
 
   router.post('/api/search-hotels', async (req: Request, res: Response): Promise<void> => {
     const validation = validateSearchInput(req.body);
@@ -58,21 +60,22 @@ export function createSearchRouter(options: SearchRouterOptions = {}): Router {
     let responseCompleted = false;
     let cancelRequested = false;
 
-    const requestWorkflowCancel = async (): Promise<void> => {
-      if (cancelRequested || responseCompleted || !handle) {
+    inFlightSearches.add(searchKey);
+
+    const requestWorkflowCancel = (): void => {
+      if (cancelRequested || responseCompleted) {
         return;
       }
       cancelRequested = true;
-      try {
-        await handle.cancel();
-      } catch {
-        // Ignore if workflow already finished or was already cancelled
+      pendingCancellations.add(searchKey);
+      if (handle) {
+        void handle.cancel().catch(() => undefined);
       }
     };
 
     res.on('close', () => {
       if (!responseCompleted && !res.writableFinished) {
-        void requestWorkflowCancel();
+        requestWorkflowCancel();
       }
     });
 
@@ -86,7 +89,9 @@ export function createSearchRouter(options: SearchRouterOptions = {}): Router {
 
       activeHandles.set(searchKey, handle);
 
-      if (cancelRequested) {
+      if (cancelRequested || pendingCancellations.has(searchKey)) {
+        cancelRequested = true;
+        pendingCancellations.delete(searchKey);
         await handle.cancel().catch(() => undefined);
       }
 
@@ -134,6 +139,8 @@ export function createSearchRouter(options: SearchRouterOptions = {}): Router {
       });
     } finally {
       activeHandles.delete(searchKey);
+      inFlightSearches.delete(searchKey);
+      pendingCancellations.delete(searchKey);
     }
   });
 
@@ -144,6 +151,10 @@ export function createSearchRouter(options: SearchRouterOptions = {}): Router {
       return;
     }
 
+    if (inFlightSearches.has(searchId)) {
+      pendingCancellations.add(searchId);
+    }
+
     const activeHandle = activeHandles.get(searchId);
     if (activeHandle) {
       try {
@@ -151,6 +162,11 @@ export function createSearchRouter(options: SearchRouterOptions = {}): Router {
       } catch {
         // Workflow may have already completed
       }
+      res.status(200).json({ cancelled: true, workflowId: `hotel-search-${searchId}` });
+      return;
+    }
+
+    if (inFlightSearches.has(searchId)) {
       res.status(200).json({ cancelled: true, workflowId: `hotel-search-${searchId}` });
       return;
     }

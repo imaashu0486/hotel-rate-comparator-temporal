@@ -129,7 +129,7 @@ export function App() {
         <header className="page-header">
           <h1>Hotel Rate Comparator</h1>
           <p className="subtitle">
-            Compare live rates across suppliers and find the cheapest available stay.
+            Compare mock supplier rates and find the cheapest available stay.
           </p>
         </header>
 

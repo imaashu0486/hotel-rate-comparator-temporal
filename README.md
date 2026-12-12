@@ -105,11 +105,13 @@ Supplier A  Supplier B
 ## Installation
 
 1. Clone the repository and navigate to the project root.
-2. Install dependencies for both backend and frontend:
+2. Install dependencies reproducibly for both backend and frontend:
 
 ```bash
 npm run install:all
 ```
+
+(Or run `npm ci --prefix backend && npm ci --prefix frontend` directly.)
 
 3. (Optional) Copy `.env.example` to `.env` if you need custom ports or Temporal addresses:
 
@@ -250,7 +252,7 @@ npm run build
 
 ## Known Limitations and Assumptions
 
-- **Mock Data:** All hotel listings and prices are deterministic in-memory mock data.
+- **Mock Data & Pricing:** All hotel listings and prices are simulated, expressed in INR (₹), and do not vary by check-in or check-out dates.
 - **Mixed Failure + Empty Response:** If one supplier fails (or times out) and the other succeeds with an empty list `[]`, the workflow returns `"No hotels found"` rather than failing the entire search, since at least one supplier responded successfully with no availability.
 - **Pre-compiled Workflow Bundle on Windows:** The backend `worker` and `test` scripts compile TypeScript (`tsc`) first so Temporal's workflow bundler loads `dist/temporal/workflows.js` directly without requiring `@swc/core` native cache writes on Windows environments with strict directory ACLs.
 

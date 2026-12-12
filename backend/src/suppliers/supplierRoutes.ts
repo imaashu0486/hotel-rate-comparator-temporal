@@ -69,8 +69,8 @@ function createSupplierHandler(supplier: SupplierName, envFallbackKey: string) {
       }
     }, delayMs);
 
-    req.on('close', () => {
-      if (!res.writableEnded) {
+    res.on('close', () => {
+      if (!res.writableFinished) {
         aborted = true;
         clearTimeout(timer);
       }
